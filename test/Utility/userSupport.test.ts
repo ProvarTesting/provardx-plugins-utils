@@ -57,6 +57,20 @@ describe('UserSupport.getDxUsersInfo access token handling', () => {
     expect(users[0].result.accessToken).to.equal(REDACTED);
   });
 
+  it('ignores a token from show-access-token when its status is non-zero', async () => {
+    run.onCall(0).resolves(displayJson(REDACTED, 'pw'));
+    run.onCall(1).resolves(JSON.stringify({ status: 1, result: { accessToken: 'should-not-be-used' } }));
+    const users = await getUsers();
+    expect(users[0].result.accessToken).to.equal(REDACTED);
+  });
+
+  it('keeps the old behaviour when show-access-token returns no token', async () => {
+    run.onCall(0).resolves(displayJson(REDACTED, 'pw'));
+    run.onCall(1).resolves(JSON.stringify({ status: 0, result: {} }));
+    const users = await getUsers();
+    expect(users[0].result.accessToken).to.equal(REDACTED);
+  });
+
   it('still generates a password when none is present, and fixes the redacted token afterwards', async () => {
     run.onCall(0).resolves(displayJson(REDACTED)); // first display, no password
     run.onCall(1).resolves('{}'); // generate password
