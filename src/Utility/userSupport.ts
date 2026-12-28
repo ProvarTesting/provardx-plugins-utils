@@ -45,7 +45,7 @@ export class UserSupport {
     for (const override of overrides) {
       const username = override.username;
       const message = 'Validating and retrieving dx user info: ' + username;
-      let dxUserInfo = await executeCommand(sfCommandConstants.DISPLAY_USER_INFO + username, message);
+      let dxUserInfo = await this.runSfCommand(sfCommandConstants.DISPLAY_USER_INFO + username, message);
       let jsonDxUser = JSON.parse(dxUserInfo);
       if (jsonDxUser.status !== 0) {
         if (errorHandler instanceof GenericErrorHandler) {
@@ -62,6 +62,7 @@ export class UserSupport {
         continue;
       }
       ({ jsonDxUser, dxUserInfo } = await this.generatePasswordIfNotPresent(jsonDxUser, username, dxUserInfo));
+      jsonDxUser = await this.replaceRedactedAccessToken(jsonDxUser, username);
       jsonDxUser.result.connection = override['connection'];
       jsonDxUser.result.password = this.handleSpecialCharacters(jsonDxUser.result.password);
       dxUsers.push(jsonDxUser);
@@ -75,14 +76,47 @@ export class UserSupport {
   private async generatePasswordIfNotPresent(jsonDxUser: any, username: any, dxUserInfo: any) {
     if (jsonDxUser.result.password == null) {
       const generatePasswordCommand = sfCommandConstants.GENERATE_PASSWORD + username;
-      await executeCommand(generatePasswordCommand, 'Generating password for user: ' + username);
-      dxUserInfo = await executeCommand(
+      await this.runSfCommand(generatePasswordCommand, 'Generating password for user: ' + username);
+      dxUserInfo = await this.runSfCommand(
         sfCommandConstants.DISPLAY_USER_INFO + username,
         'Getting generated password for user: ' + username
       );
       jsonDxUser = JSON.parse(dxUserInfo.toString());
     }
     return { jsonDxUser, dxUserInfo };
+  }
+
+  /**
+   * Newer Salesforce CLI versions mask the token in `sf org display` output with a value such as
+   * "[REDACTED] Use 'sf org auth show-access-token' to view". When that happens, fetch the real token with
+   * `sf org auth show-access-token`. If that fails (for example on an older CLI), keep the original value.
+   */
+  private async replaceRedactedAccessToken(jsonDxUser: any, username: string): Promise<any> {
+    const token = jsonDxUser?.result?.accessToken;
+    if (typeof token !== 'string' || !token.startsWith('[REDACTED]')) {
+      return jsonDxUser;
+    }
+    try {
+      const output = await this.runSfCommand(
+        sfCommandConstants.SHOW_ACCESS_TOKEN + username,
+        'Retrieving access token for user: ' + username
+      );
+      const jsonToken = JSON.parse(output);
+      const realToken = jsonToken?.result?.accessToken;
+      if (jsonToken?.status === 0 && typeof realToken === 'string' && realToken.length > 0) {
+        jsonDxUser.result.accessToken = realToken;
+      }
+    } catch {
+      // Keep the value from `sf org display`.
+    }
+    return jsonDxUser;
+  }
+
+  /**
+   * Thin wrapper over executeCommand so tests can stub the shell call.
+   */
+  protected async runSfCommand(command: string, message: string): Promise<any> {
+    return executeCommand(command, message);
   }
 
   private handleSpecialCharacters(password: string): string {
