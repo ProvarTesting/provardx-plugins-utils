@@ -1,10 +1,14 @@
 import os from 'node:os';
+import { cli } from 'cli-ux';
 import { sfCommandConstants } from '../constants/sfCommandConstants.js';
 import { specialCharReplacements } from '../constants/specialCharacterHandler.js';
 import { ErrorHandler } from './errorHandler.js';
 import { GenericErrorHandler } from './genericErrorHandler.js';
 import { GenericError } from './GenericError.js';
 import { executeCommand } from './provardxExecutor.js';
+
+// Usernames and aliases are placed into a shell command, so only allow characters that cannot change its meaning.
+const SAFE_USERNAME = /^[A-Za-z0-9._@+-]+$/;
 
 export class UserSupport {
   /**
@@ -44,21 +48,15 @@ export class UserSupport {
     }
     for (const override of overrides) {
       const username = override.username;
+      if (typeof username !== 'string' || !SAFE_USERNAME.test(username)) {
+        this.addInvalidUsernameError(errorHandler, String(username));
+        continue;
+      }
       const message = 'Validating and retrieving dx user info: ' + username;
       let dxUserInfo = await this.runSfCommand(sfCommandConstants.DISPLAY_USER_INFO + username, message);
       let jsonDxUser = JSON.parse(dxUserInfo);
       if (jsonDxUser.status !== 0) {
-        if (errorHandler instanceof GenericErrorHandler) {
-          const errorObj: GenericError = new GenericError();
-          errorObj.setCode('DOWNLOAD_ERROR');
-          errorObj.setMessage(`The following connectionOverride username is not valid: ${username}`);
-          errorHandler.addErrorsToList(errorObj);
-        } else {
-          errorHandler.addErrorsToList(
-            'DOWNLOAD_ERROR',
-            `The following connectionOverride username is not valid: ${username}`
-          );
-        }
+        this.addInvalidUsernameError(errorHandler, username);
         continue;
       }
       ({ jsonDxUser, dxUserInfo } = await this.generatePasswordIfNotPresent(jsonDxUser, username, dxUserInfo));
@@ -71,6 +69,18 @@ export class UserSupport {
       return null;
     }
     return dxUsers;
+  }
+
+  private addInvalidUsernameError(errorHandler: ErrorHandler | GenericErrorHandler, username: string): void {
+    const message = `The following connectionOverride username is not valid: ${username}`;
+    if (errorHandler instanceof GenericErrorHandler) {
+      const errorObj: GenericError = new GenericError();
+      errorObj.setCode('DOWNLOAD_ERROR');
+      errorObj.setMessage(message);
+      errorHandler.addErrorsToList(errorObj);
+    } else {
+      errorHandler.addErrorsToList('DOWNLOAD_ERROR', message);
+    }
   }
 
   private async generatePasswordIfNotPresent(jsonDxUser: any, username: any, dxUserInfo: any) {
@@ -105,10 +115,15 @@ export class UserSupport {
       const realToken = jsonToken?.result?.accessToken;
       if (jsonToken?.status === 0 && typeof realToken === 'string' && realToken.length > 0) {
         jsonDxUser.result.accessToken = realToken;
+        return jsonDxUser;
       }
     } catch {
-      // Keep the value from `sf org display`.
+      // Fall through to the warning below and keep the value from `sf org display`.
     }
+    // Never include the token in this message.
+    cli.warn(
+      `Could not retrieve the access token for ${username}: the Salesforce CLI masked it and 'sf org auth show-access-token' failed. Update the Salesforce CLI or re-authenticate the org.`
+    );
     return jsonDxUser;
   }
 
